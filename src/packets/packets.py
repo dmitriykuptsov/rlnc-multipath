@@ -35,11 +35,26 @@ class GenericPacket():
     def get_buffer(self):
         return self.buffer
 
+    def to_bytes(self):
+        self.set_length(len(self.buffer))
+        return bytes(self.buffer)
+
+
+def valid_header(data, packet_type, minimum_size):
+    if len(data) < minimum_size:
+        return False
+    packet = GenericPacket(data)
+    # Older clients left the length unset on data packets.
+    declared = packet.get_length()
+    if declared == 0 and packet_type in (DATA_PACKET_TYPE, GENERIC_DATA_PACKET_TYPE):
+        declared = len(data)
+    return packet.get_type() == packet_type and declared == len(data)
+
+
 TPUT_PROBE_TYPE = 1
 TPUT_INDEX_LENGTH = 4
 TPUT_INDEX_OFFSET = 8
 TPUT_PAYLOAD_OFFSET = 12
-TPUT_PAYLOAD_LENGTH = 1024
 
 class TputProbe(GenericPacket):
     def __init__(self, buffer = None):
@@ -59,18 +74,19 @@ class TputProbe(GenericPacket):
         self.buffer[TPUT_INDEX_OFFSET + 2] = (index >> 8) & 0xFF
         self.buffer[TPUT_INDEX_OFFSET + 3] = (index >> 0) & 0xFF
     def set_payload(self, payload):
-        self.buffer[TPUT_PAYLOAD_OFFSET:TPUT_PAYLOAD_OFFSET+TPUT_PAYLOAD_LENGTH] = payload
+        self.buffer[TPUT_PAYLOAD_OFFSET:] = payload
 
 TPUT_ACK_TYPE = 2
 TPUT_PPS_LENGTH = 4
 TPUT_PPS_OFFSET = 8
 TPUT_TIME_DELTA_OFFSET = 12
 TPUT_TIME_DELTA_LENGTH = 4
+TPUT_ACK_LENGTH = TPUT_TIME_DELTA_OFFSET + TPUT_TIME_DELTA_LENGTH
 
 class TputProbeACK(GenericPacket):
     def __init__(self, buffer = None):
         if buffer == None:
-            self.buffer = bytearray([0] * (PACKET_TYPE_LENGTH + PACKET_LENGTH_LENGTH + TPUT_INDEX_LENGTH + TPUT_TIME_DELTA_LENGTH))
+            self.buffer = bytearray(TPUT_ACK_LENGTH)
         else:
             self.buffer = buffer
     def get_pps(self):
@@ -137,17 +153,16 @@ class DataPacket(GenericPacket):
         coefs = self.buffer[DATA_PACKET_COEF_OFFSET:DATA_PACKET_COEF_OFFSET + size]
         return coefs
     def set_coefs(self, coefs):
-        size = len(coefs)
-        self.set_generation_size(size)
-        self.buffer[DATA_PACKET_COEF_OFFSET:DATA_PACKET_COEF_OFFSET + size] = coefs
+        end = DATA_PACKET_COEF_OFFSET + self.get_generation_size()
+        self.buffer[DATA_PACKET_COEF_OFFSET:end] = coefs
+        self.set_generation_size(len(coefs))
     def get_symbols(self):
         size = self.get_generation_size()
         symbols = self.buffer[DATA_PACKET_COEF_OFFSET + size:]
         return symbols
     def set_symbols(self, symbols):
         size = self.get_generation_size()
-        self.buffer[DATA_PACKET_COEF_OFFSET + size:DATA_PACKET_COEF_OFFSET + size + len(symbols)] = bytearray([0]*len(symbols))
-        self.buffer[DATA_PACKET_COEF_OFFSET + size:DATA_PACKET_COEF_OFFSET + size + len(symbols)] = symbols
+        self.buffer[DATA_PACKET_COEF_OFFSET + size:] = symbols
 
 
 GENERIC_DATA_PACKET_TYPE = 4
@@ -158,7 +173,7 @@ GENERIC_DATA_PACKET_PAYLOAD_OFFSET = 12
 class RegularDataPacket(GenericPacket):
     def __init__(self, buffer = None):
         if buffer == None:
-            self.buffer = bytearray([0] * (PACKET_TYPE_LENGTH + PACKET_LENGTH_LENGTH + DATA_PACKET_GENERATION_LENGTH + DATA_PACKET_GENERATION_SIZE_LENGTH))
+            self.buffer = bytearray(GENERIC_DATA_PACKET_PAYLOAD_OFFSET)
         else:
             self.buffer = buffer
     def get_sequence(self):
